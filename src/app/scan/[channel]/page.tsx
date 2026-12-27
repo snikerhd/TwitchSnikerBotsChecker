@@ -11,7 +11,7 @@ interface Props {
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { channel } = await params;
   return {
-    title: `${channel} · Sniker Bot Checker`,
+    title: `${channel} — análise de viewers e bots`,
     description: `Análise em tempo real dos viewers de ${channel} na Twitch: deteção de bots, contas suspeitas e estatísticas do chat.`,
   };
 }

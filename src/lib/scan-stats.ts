@@ -2,6 +2,15 @@ import "server-only";
 import { db } from "@/db";
 import { sql } from "drizzle-orm";
 
+export interface ScanHistoryPoint {
+  createdAt: string;
+  isLive: boolean;
+  streamViewers: number;
+  trackedViewers: number;
+  suspectedBots: number;
+  botPercentage: number;
+}
+
 export interface ScanSummary {
   channel: string;
   displayName: string;
@@ -63,6 +72,7 @@ function toSummary(r: RawScanRow): ScanSummary {
 
 /** Estatísticas globais + scans recentes + leaderboard. Nunca lança erro. */
 export async function getScanStats(): Promise<ScanStats> {
+  if (!db) return EMPTY_SCAN_STATS;
   try {
     const [totals] = (
       await db.execute(sql`
@@ -115,5 +125,41 @@ export async function getScanStats(): Promise<ScanStats> {
     };
   } catch {
     return EMPTY_SCAN_STATS;
+  }
+}
+
+/** Histórico recente de scans de UM canal (para a página de análise). Nunca lança erro. */
+export async function getChannelHistory(
+  channel: string,
+): Promise<ScanHistoryPoint[]> {
+  if (!db) return [];
+  try {
+    const rows = (
+      await db.execute(sql`
+        SELECT is_live, stream_viewers, tracked_viewers, suspected_bots,
+               bot_percentage, created_at
+        FROM scans
+        WHERE channel = ${channel}
+        ORDER BY created_at DESC
+        LIMIT 80
+      `)
+    ).rows as unknown as RawScanRow[];
+
+    return rows
+      .slice()
+      .reverse()
+      .map((r) => ({
+        createdAt:
+          r.created_at instanceof Date
+            ? r.created_at.toISOString()
+            : String(r.created_at),
+        isLive: r.is_live,
+        streamViewers: r.stream_viewers,
+        trackedViewers: r.tracked_viewers,
+        suspectedBots: r.suspected_bots,
+        botPercentage: Number(r.bot_percentage),
+      }));
+  } catch {
+    return [];
   }
 }

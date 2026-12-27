@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#10101c"/>
+      <stop offset="100%" stop-color="#06060d"/>
+    </linearGradient>
+    <linearGradient id="twitch" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#a970ff"/>
+      <stop offset="100%" stop-color="#9147ff"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#bg)"/>
+  <g transform="translate(12.8 12.8) scale(1.6)">
+    <path d="M11.571 4.714h1.715v5.143H11.57zm4.715 0H18v5.143h-1.714zM6 0L1.714 4.286v15.428h5.143V24l4.286-4.286h3.428L22.286 12V0zm14.571 11.143l-3.428 3.428h-3.429l-3 3v-3H6.857V1.714h13.714Z" fill="url(#twitch)"/>
+  </g>
+  <circle cx="49" cy="15" r="6.5" fill="#ef4444"/>
+  <circle cx="49" cy="15" r="3" fill="#fff" opacity="0.9"/>
+</svg>

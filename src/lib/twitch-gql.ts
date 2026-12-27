@@ -21,11 +21,60 @@ const CLIENT_ID =
 // Client-ID da webapp atual — exige integrity token, usado como fallback.
 const WEB_CLIENT_ID = "kimne78kx3ncx6brgo4mv6wki5h1ko";
 
+// Client-ID alternativo visto na natureza (apps móveis) — algumas operações
+// GQL seletivas funcionam melhor com ele.
+const ALT_CLIENT_ID = "ue6666qo983tsx6so1t0vnawi233wa";
+
 // Device-Id estável por processo + cache do integrity token (fallback)
 const DEVICE_ID =
   Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 let integrityToken: string | null = null;
 let integrityExpiry = 0;
+
+// ─── Cache TTL + coalescing ───────────────────
+// Com vários visitantes a analisar o MESMO canal, os pedidos à Twitch
+// duplicavam-se por utilizador. Agora as respostas ficam em cache no servidor
+// (partilhado entre todos os clientes) e pedidos simultâneos idênticos são
+// fundidos num só ("request coalescing") — menos GQL, respostas mais rápidas.
+
+function createTtlCache<T>(ttlMs: number, maxEntries = 2_000) {
+  const map = new Map<string, { value: T; expires: number }>();
+  return {
+    get(key: string): T | undefined {
+      const hit = map.get(key);
+      if (!hit) return undefined;
+      if (Date.now() > hit.expires) {
+        map.delete(key);
+        return undefined;
+      }
+      return hit.value;
+    },
+    set(key: string, value: T): void {
+      // Map preserva ordem de inserção: re-set refresca a recência (LRU-ish)
+      map.delete(key);
+      map.set(key, { value, expires: Date.now() + ttlMs });
+      if (map.size > maxEntries) {
+        const oldest = map.keys().next().value;
+        if (oldest !== undefined) map.delete(oldest);
+      }
+    },
+  };
+}
+
+const inflight = new Map<string, Promise<unknown>>();
+
+async function coalesce<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const existing = inflight.get(key) as Promise<T> | undefined;
+  if (existing) return existing;
+  const p = fn().finally(() => inflight.delete(key));
+  inflight.set(key, p);
+  return p;
+}
+
+const channelCache = createTtlCache<UserInfo>(45_000, 600);
+const chattersCache = createTtlCache<ChattersData>(4_000, 500);
+const profileCache = createTtlCache<ViewerFullProfile>(5 * 60_000, 4_000);
+const usersCache = createTtlCache<UserBasicInfo>(15 * 60_000, 20_000);
 
 async function getIntegrityToken(force = false): Promise<string | null> {
   if (!force && integrityToken && Date.now() < integrityExpiry) {
@@ -183,6 +232,7 @@ export interface FollowedChannel {
 }
 
 export interface ViewerFullProfile {
+  id: string;
   login: string;
   displayName: string;
   createdAt: string;
@@ -199,8 +249,12 @@ export interface ViewerFullProfile {
 // ─── Channel info ─────────────────────────────
 
 export async function getChannelInfo(login: string): Promise<UserInfo | null> {
-  const data = (await gqlRequest({
-    query: `query ChannelInfo($login: String!) {
+  const cached = channelCache.get(login);
+  if (cached) return cached;
+
+  return coalesce(`channel:${login}`, async () => {
+    const data = (await gqlRequest({
+      query: `query ChannelInfo($login: String!) {
       user(login: $login) {
         id login displayName description createdAt
         profileImageURL(width: 300)
@@ -209,33 +263,36 @@ export async function getChannelInfo(login: string): Promise<UserInfo | null> {
         stream { id title viewersCount createdAt game { name } }
       }
     }`,
-    variables: { login },
-  })) as { data?: { user?: Record<string, any> | null } };
+      variables: { login },
+    })) as { data?: { user?: Record<string, any> | null } };
 
-  const u = data?.data?.user;
-  if (!u) return null;
+    const u = data?.data?.user;
+    if (!u) return null;
 
-  return {
-    id: u.id ?? "",
-    login: u.login ?? login,
-    displayName: u.displayName ?? login,
-    description: u.description ?? "",
-    createdAt: u.createdAt ?? "",
-    profileImageURL: u.profileImageURL ?? "",
-    isPartner: u.roles?.isPartner ?? false,
-    isAffiliate: u.roles?.isAffiliate ?? false,
-    followers: u.followers?.totalCount ?? 0,
-    stream: u.stream
-      ? {
-          id: u.stream.id ?? "",
-          title: u.stream.title ?? "",
-          viewersCount: u.stream.viewersCount ?? 0,
-          game: u.stream.game?.name ?? "Desconhecido",
-          createdAt: u.stream.createdAt ?? "",
-          isLive: true,
-        }
-      : null,
-  };
+    const info: UserInfo = {
+      id: u.id ?? "",
+      login: u.login ?? login,
+      displayName: u.displayName ?? login,
+      description: u.description ?? "",
+      createdAt: u.createdAt ?? "",
+      profileImageURL: u.profileImageURL ?? "",
+      isPartner: u.roles?.isPartner ?? false,
+      isAffiliate: u.roles?.isAffiliate ?? false,
+      followers: u.followers?.totalCount ?? 0,
+      stream: u.stream
+        ? {
+            id: u.stream.id ?? "",
+            title: u.stream.title ?? "",
+            viewersCount: u.stream.viewersCount ?? 0,
+            game: u.stream.game?.name ?? "Desconhecido",
+            createdAt: u.stream.createdAt ?? "",
+            isLive: true,
+          }
+        : null,
+    };
+    channelCache.set(login, info);
+    return info;
+  });
 }
 
 // ─── Chatters ─────────────────────────────────
@@ -310,7 +367,22 @@ function mergeChatters(raw: any, acc: ChatterBuckets): void {
   if (typeof sv === "number" && sv > acc.streamViewers) acc.streamViewers = sv;
 }
 
-export async function getChatters(channelLogin: string): Promise<ChattersData> {
+export async function getChatters(
+  channelLogin: string,
+): Promise<ChattersData> {
+  const cached = chattersCache.get(channelLogin);
+  if (cached) return cached;
+
+  return coalesce(`chatters:${channelLogin}`, async () => {
+    const data = await fetchChatters(channelLogin);
+    chattersCache.set(channelLogin, data);
+    return data;
+  });
+}
+
+async function fetchChatters(
+  channelLogin: string,
+): Promise<ChattersData> {
   const acc: ChatterBuckets = {
     broadcasters: new Set(),
     moderators: new Set(),
@@ -404,12 +476,20 @@ export async function getUsersInfo(
   const unique = [...new Set(logins.filter(isValidLogin))];
   if (unique.length === 0) return [];
 
-  const batches: string[][] = [];
-  for (let i = 0; i < unique.length; i += BATCH_SIZE) {
-    batches.push(unique.slice(i, i + BATCH_SIZE));
+  // Perfis já vistos nos últimos 15 min vêm do cache — os ciclos seguintes
+  // só pedem à Twitch os logins NOVOS (antes: re-transferia tudo, sempre).
+  const out: UserBasicInfo[] = [];
+  const missing: string[] = [];
+  for (const login of unique) {
+    const hit = usersCache.get(login);
+    if (hit) out.push(hit);
+    else missing.push(login);
   }
 
-  const out: UserBasicInfo[] = [];
+  const batches: string[][] = [];
+  for (let i = 0; i < missing.length; i += BATCH_SIZE) {
+    batches.push(missing.slice(i, i + BATCH_SIZE));
+  }
 
   for (let i = 0; i < batches.length; i += PARALLELISM) {
     const group = batches.slice(i, i + PARALLELISM);
@@ -438,13 +518,15 @@ export async function getUsersInfo(
       for (const key of Object.keys(data)) {
         const user = data[key];
         if (!user) continue;
-        out.push({
+        const info: UserBasicInfo = {
           login: String(user.login ?? "").toLowerCase(),
           displayName: user.displayName ?? "",
           createdAt: user.createdAt ?? "",
           profileImageURL: user.profileImageURL ?? "",
           followers: user.followers?.totalCount ?? 0,
-        });
+        };
+        out.push(info);
+        usersCache.set(info.login, info);
       }
     }
   }
@@ -460,30 +542,36 @@ const FOLLOWS_PERSISTED_HASH =
 export async function getViewerProfile(
   login: string,
 ): Promise<ViewerFullProfile | null> {
-  const userQuery = `query Viewer($login: String!) {
+  const cached = profileCache.get(login);
+  if (cached) return cached;
+
+  return coalesce(`profile:${login}`, async () => {
+    const userQuery = `query Viewer($login: String!) {
     user(login: $login) {
-      login displayName description createdAt
+      id login displayName description createdAt
       profileImageURL(width: 300)
       followers { totalCount }
       roles { isPartner isAffiliate }
     }
   }`;
 
-  // Nota: desde 2024/2025 a Twitch tornou as listas "a seguir" privadas.
-  // Tentamos na mesma (persisted + inline) — funciona para algumas contas.
-  const [userRes, persistedRes, inlineRes] = await Promise.allSettled([
-    gqlRequest({ query: userQuery, variables: { login } }),
-    gqlRequest([
-      {
-        operationName: "ChannelFollows",
-        variables: { limit: 100, login, order: "DESC" },
-        extensions: {
-          persistedQuery: { version: 1, sha256Hash: FOLLOWS_PERSISTED_HASH },
-        },
-      },
-    ]),
-    gqlRequest({
-      query: `query Follows($login: String!) {
+    // Nota: desde 2024/2025 a Twitch tornou as listas "a seguir" privadas.
+    // Tentamos na mesma várias vias (persisted + inline + client-ids
+    // alternativos) — funciona para algumas contas.
+    const [userRes, persistedRes, inlineRes, webRes, altRes] =
+      await Promise.allSettled([
+        gqlRequest({ query: userQuery, variables: { login } }),
+        gqlRequest([
+          {
+            operationName: "ChannelFollows",
+            variables: { limit: 100, login, order: "DESC" },
+            extensions: {
+              persistedQuery: { version: 1, sha256Hash: FOLLOWS_PERSISTED_HASH },
+            },
+          },
+        ]),
+        gqlRequest({
+          query: `query Follows($login: String!) {
         user(login: $login) {
           follows(first: 100, order: DESC) {
             totalCount
@@ -491,60 +579,136 @@ export async function getViewerProfile(
           }
         }
       }`,
-      variables: { login },
-    }),
-  ]);
+          variables: { login },
+        }),
+        // Via extra: web client-id
+        gqlRequest(
+          [
+            {
+              operationName: "ChannelFollows",
+              variables: { limit: 100, login, order: "DESC" },
+              extensions: {
+                persistedQuery: {
+                  version: 1,
+                  sha256Hash: FOLLOWS_PERSISTED_HASH,
+                },
+              },
+            },
+          ],
+          0,
+          { clientId: WEB_CLIENT_ID },
+        ),
+        // Via extra: client-id alternativo (mobile)
+        gqlRequest(
+          [
+            {
+              operationName: "ChannelFollows",
+              variables: { limit: 100, login, order: "DESC" },
+              extensions: {
+                persistedQuery: {
+                  version: 1,
+                  sha256Hash: FOLLOWS_PERSISTED_HASH,
+                },
+              },
+            },
+          ],
+          0,
+          { clientId: ALT_CLIENT_ID },
+        ),
+      ]);
 
-  const u =
-    userRes.status === "fulfilled"
-      ? ((userRes.value as any)?.data?.user ?? null)
-      : null;
-  if (!u) return null;
+    const u =
+      userRes.status === "fulfilled"
+        ? ((userRes.value as any)?.data?.user ?? null)
+        : null;
+    if (!u) return null;
 
-  const following: FollowedChannel[] = [];
-  let followingCount: number | null = null;
+    const following: FollowedChannel[] = [];
+    let followingCount: number | null = null;
 
-  const harvest = (conn: any) => {
-    if (!conn) return;
-    if (typeof conn.totalCount === "number") followingCount = conn.totalCount;
-    const edges = conn.edges;
-    if (!Array.isArray(edges)) return;
-    for (const edge of edges) {
-      const node = edge?.node;
-      if (node?.login && !following.some((f) => f.login === node.login)) {
-        following.push({
-          login: node.login,
-          displayName: node.displayName ?? node.login,
-          profileImageURL: node.profileImageURL ?? "",
-          followedAt: edge.followedAt ?? "",
-        });
+    const harvest = (conn: any) => {
+      if (!conn) return;
+      if (typeof conn.totalCount === "number") followingCount = conn.totalCount;
+      const edges = conn.edges;
+      if (!Array.isArray(edges)) return;
+      for (const edge of edges) {
+        const node = edge?.node;
+        if (node?.login && !following.some((f) => f.login === node.login)) {
+          following.push({
+            login: node.login,
+            displayName: node.displayName ?? node.login,
+            profileImageURL: node.profileImageURL ?? "",
+            followedAt: edge.followedAt ?? "",
+          });
+        }
       }
+    };
+
+    for (const res of [persistedRes, inlineRes, webRes, altRes]) {
+      if (res.status !== "fulfilled") continue;
+      const v = res.value as any;
+      const conn = Array.isArray(v)
+        ? v[0]?.data?.user?.follows
+        : v?.data?.user?.follows;
+      harvest(conn);
     }
-  };
 
-  if (persistedRes.status === "fulfilled") {
-    const v = persistedRes.value as any;
-    harvest(Array.isArray(v) ? v[0]?.data?.user?.follows : v?.data?.user?.follows);
+    const followingAvailable = following.length > 0 || followingCount !== null;
+
+    const profile: ViewerFullProfile = {
+      id: u.id ?? "",
+      login: u.login ?? login,
+      displayName: u.displayName ?? login,
+      description: u.description ?? "",
+      createdAt: u.createdAt ?? "",
+      profileImageURL: u.profileImageURL ?? "",
+      followers: u.followers?.totalCount ?? 0,
+      followingCount: followingAvailable
+        ? (followingCount ?? following.length)
+        : 0,
+      isPartner: u.roles?.isPartner ?? false,
+      isAffiliate: u.roles?.isAffiliate ?? false,
+      following,
+      followingAvailable,
+    };
+    profileCache.set(login, profile);
+    return profile;
+  });
+}
+
+// ─── "Será que este viewer segue o canal X?" ──
+// Campo GQL user.follow(id:) — quando a Twitch o aceita sem OAuth, dá uma
+// resposta definitiva; se estiver bloqueado devolvemos null (desconhecido).
+
+export interface FollowCheck {
+  follows: boolean;
+  followedAt: string | null;
+}
+
+export async function checkFollowById(
+  userId: string,
+  channelId: string,
+): Promise<FollowCheck | null> {
+  try {
+    const body = (await gqlRequest({
+      query: `query FollowCheck($userId: ID!, $channelId: ID!) {
+      user(id: $userId) {
+        follow(id: $channelId) { followedAt }
+      }
+    }`,
+      variables: { userId, channelId },
+    })) as {
+      data?: { user?: { follow?: { followedAt?: string } | null } | null };
+      errors?: unknown[];
+    };
+    const f = body?.data?.user?.follow;
+    if (f) {
+      return { follows: true, followedAt: f.followedAt ?? null };
+    }
+    // Campo bloqueado/erro → desconhecido; resposta limpa sem follow → não segue
+    if (Array.isArray(body?.errors) && body.errors.length > 0) return null;
+    return { follows: false, followedAt: null };
+  } catch {
+    return null;
   }
-  if (inlineRes.status === "fulfilled") {
-    harvest((inlineRes.value as any)?.data?.user?.follows);
-  }
-
-  const followingAvailable = following.length > 0 || followingCount !== null;
-
-  return {
-    login: u.login ?? login,
-    displayName: u.displayName ?? login,
-    description: u.description ?? "",
-    createdAt: u.createdAt ?? "",
-    profileImageURL: u.profileImageURL ?? "",
-    followers: u.followers?.totalCount ?? 0,
-    followingCount: followingAvailable
-      ? (followingCount ?? following.length)
-      : 0,
-    isPartner: u.roles?.isPartner ?? false,
-    isAffiliate: u.roles?.isAffiliate ?? false,
-    following,
-    followingAvailable,
-  };
 }

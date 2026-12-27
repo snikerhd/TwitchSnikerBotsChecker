@@ -12,8 +12,10 @@ import {
   Clock,
   Crown,
   Database,
+  Network,
   Search,
   Server,
+  Share2,
   ShieldCheck,
   TrendingUp,
   Users,
@@ -113,8 +115,14 @@ export default function LandingHome({ stats }: { stats: ScanStats }) {
     {
       icon: Users,
       title: "Perfis de viewers",
-      desc: "Explora cada conta do chat: idade, seguidores, avatar e score de suspeição com razões explicáveis.",
+      desc: "Explora cada conta do chat: idade, seguidores, avatar, quem segue e score de suspeição com razões explicáveis.",
       accent: "from-sky-500 to-blue-500",
+    },
+    {
+      icon: Network,
+      title: "Overlap de chat (novo)",
+      desc: "Cruza os viewers do teu canal com outro canal e vê a audiência partilhada em tempo real — quem está nos dois chats agora.",
+      accent: "from-cyan-500 to-sky-500",
     },
     {
       icon: BarChart3,
@@ -124,9 +132,15 @@ export default function LandingHome({ stats }: { stats: ScanStats }) {
     },
     {
       icon: Database,
-      title: "Histórico global",
-      desc: "Cada análise fica registada na base de dados: vê scans recentes e o ranking de canais com mais bots.",
+      title: "Histórico por canal (novo)",
+      desc: "Cada análise fica registada: vê a evolução da % de bots de cada canal ao longo do tempo e o ranking global.",
       accent: "from-fuchsia-500 to-pink-500",
+    },
+    {
+      icon: Share2,
+      title: "Partilha e exportação",
+      desc: "Partilha a análise com um clique, exporta todos os viewers para CSV e navega entre canais relacionados.",
+      accent: "from-indigo-500 to-violet-500",
     },
   ];
 
@@ -184,7 +198,7 @@ export default function LandingHome({ stats }: { stats: ScanStats }) {
           <motion.div variants={fadeUp} initial="hidden" animate="show" custom={0}
             className="mx-auto mb-7 inline-flex items-center gap-2 rounded-full border border-twitch/25 bg-twitch/10 px-4 py-1.5 text-sm text-violet-200">
             <span className="live-dot h-1.5 w-1.5 rounded-full bg-twitch-bright text-twitch-bright" />
-            Análise em tempo real, agora sem proxies CORS
+            Novo: overlap de chat, histórico por canal e perfis completos
           </motion.div>
 
           <motion.h1 variants={fadeUp} initial="hidden" animate="show" custom={1}
@@ -197,7 +211,8 @@ export default function LandingHome({ stats }: { stats: ScanStats }) {
           <motion.p variants={fadeUp} initial="hidden" animate="show" custom={2}
             className="mx-auto mt-6 max-w-2xl text-lg text-zinc-400 sm:text-xl">
             Cola o nome de um canal Twitch e descobre em segundos: contas suspeitas,
-            rajadas de criação em massa e a percentagem real de audiência autêntica.
+            rajadas de criação em massa, quem também vê outros canais e a percentagem
+            real de audiência autêntica.
           </motion.p>
 
           {/* Search */}
