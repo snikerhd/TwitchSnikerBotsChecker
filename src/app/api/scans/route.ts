@@ -2,11 +2,32 @@ import { NextResponse } from "next/server";
 import { db } from "@/db";
 import { scans } from "@/db/schema";
 import { sql } from "drizzle-orm";
-import { EMPTY_SCAN_STATS, getScanStats } from "@/lib/scan-stats";
+import {
+  EMPTY_SCAN_STATS,
+  getChannelHistory,
+  getScanStats,
+} from "@/lib/scan-stats";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(req: Request) {
+  // /api/scans → estatísticas globais
+  // /api/scans?channel=x → histórico de scans do canal x
+  const channel = new URL(req.url).searchParams.get("channel");
+  if (channel) {
+    const normalized = channel.trim().toLowerCase();
+    if (!/^[a-z0-9_]{1,25}$/.test(normalized)) {
+      return NextResponse.json({ error: "Canal inválido" }, { status: 400 });
+    }
+    try {
+      return NextResponse.json({
+        channel: normalized,
+        history: await getChannelHistory(normalized),
+      });
+    } catch {
+      return NextResponse.json({ channel: normalized, history: [] });
+    }
+  }
   try {
     return NextResponse.json(await getScanStats());
   } catch {
@@ -40,6 +61,11 @@ export async function POST(req: Request) {
     : [];
 
   try {
+    if (!db) {
+      // Sem DATABASE_URL o site funciona na mesma; o scan apenas não é gravado.
+      return NextResponse.json({ ok: true, skipped: true, db: false });
+    }
+
     // Throttle: máx. 1 scan por canal a cada 60s
     const recentRows = (
       await db.execute(sql`

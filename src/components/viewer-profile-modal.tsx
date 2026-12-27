@@ -8,6 +8,7 @@ import {
   CalendarDays,
   CircleAlert,
   Eye,
+  ExternalLink,
   Heart,
   Loader2,
   ShieldCheck,
@@ -35,6 +36,8 @@ export interface ViewerProfile {
     followedAt: string;
   }[];
   followingAvailable: boolean;
+  followsChannel?: boolean | null;
+  followedChannelAt?: string | null;
 }
 
 export interface ViewerSnapshot {
@@ -46,40 +49,61 @@ export interface ViewerSnapshot {
 interface Props {
   login: string | null;
   snapshot?: ViewerSnapshot | null;
+  /** canal em análise — permite verificar se este viewer o segue */
+  channelLogin?: string;
+  channelName?: string;
   onClose: () => void;
 }
 
-export default function ViewerProfileModal({ login, snapshot, onClose }: Props) {
-  const [profile, setProfile] = useState<ViewerProfile | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+interface ProfileData {
+  login: string;
+  profile?: ViewerProfile;
+  error?: string;
+}
+
+export default function ViewerProfileModal({
+  login,
+  snapshot,
+  channelLogin,
+  channelName,
+  onClose,
+}: Props) {
+  // Estado derivado: sem setState síncrono dentro do efeito (evita renders
+  // em cascata). Enquanto os dados não chegam, o login atual mostra loading.
+  const [data, setData] = useState<ProfileData | null>(null);
 
   useEffect(() => {
     if (!login) return;
     let cancelled = false;
-    setProfile(null);
-    setError(null);
-    setLoading(true);
-
-    fetch(`/api/twitch/viewer/${encodeURIComponent(login)}`)
+    const qs = channelLogin
+      ? `?channel=${encodeURIComponent(channelLogin)}`
+      : "";
+    fetch(`/api/twitch/viewer/${encodeURIComponent(login)}${qs}`)
       .then(async (r) => {
         if (!r.ok) throw new Error((await r.json().catch(() => null))?.error ?? "Erro");
         return r.json();
       })
-      .then((p) => !cancelled && setProfile(p))
-      .catch((e) => !cancelled && setError(e.message ?? "Falha ao carregar"))
-      .finally(() => !cancelled && setLoading(false));
-
+      .then((p: ViewerProfile) => {
+        if (!cancelled) setData({ login, profile: p });
+      })
+      .catch((e) => {
+        if (!cancelled) setData({ login, error: e.message ?? "Falha ao carregar" });
+      });
     return () => {
       cancelled = true;
     };
-  }, [login]);
+  }, [login, channelLogin]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     if (login) window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [login, onClose]);
+
+  const current = data && data.login === login ? data : null;
+  const loading = Boolean(login) && !current;
+  const profile = current?.profile ?? null;
+  const error = current?.error ?? null;
 
   const statusConfig = {
     bot: { label: "Bot provável", cls: "bg-red-500/15 text-red-300 border-red-500/30", icon: Bot },
@@ -197,6 +221,42 @@ export default function ViewerProfileModal({ login, snapshot, onClose }: Props) 
                     </div>
                   </div>
 
+                  {/* Segue o canal em análise? */}
+                  {channelLogin && profile.followsChannel !== null && profile.followsChannel !== undefined && (
+                    <div className={`mt-4 flex items-center gap-3 rounded-xl border p-3.5 ${
+                      profile.followsChannel
+                        ? "border-emerald-500/25 bg-emerald-500/[0.07]"
+                        : "border-white/5 bg-white/[0.02]"
+                    }`}>
+                      <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
+                        profile.followsChannel ? "bg-emerald-500/15 text-emerald-300" : "bg-white/5 text-zinc-500"
+                      }`}>
+                        <Heart className="h-4 w-4" />
+                      </span>
+                      <div>
+                        {profile.followsChannel ? (
+                          <>
+                            <p className="text-sm font-semibold text-emerald-300">
+                              Segue {channelName ?? channelLogin}
+                            </p>
+                            {profile.followedChannelAt && (
+                              <p className="text-xs text-zinc-500">
+                                a seguir desde {formatDate(profile.followedChannelAt)}
+                              </p>
+                            )}
+                          </>
+                        ) : (
+                          <p className="text-sm text-zinc-400">
+                            Não segue {channelName ?? channelLogin}
+                            <span className="ml-1 text-xs text-zinc-600">
+                              (verificado agora — a Twitch pode ter a lista incompleta)
+                            </span>
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
                   {/* Razões da deteção */}
                   {snapshot && snapshot.reasons.length > 0 && (
                     <div className="mt-5 rounded-xl border border-amber-500/20 bg-amber-500/[0.06] p-4">
@@ -220,29 +280,51 @@ export default function ViewerProfileModal({ login, snapshot, onClose }: Props) 
                       <UserCheck className="h-3.5 w-3.5" /> Canais seguidos
                     </div>
                     {profile.following.length > 0 ? (
-                      <div className="grid grid-cols-2 gap-2">
-                        {profile.following.slice(0, 8).map((f) => (
-                          <a key={f.login} href={`https://twitch.tv/${f.login}`} target="_blank" rel="noreferrer"
-                            className="flex items-center gap-2 rounded-lg border border-white/5 bg-white/[0.02] p-2 transition hover:border-twitch/30">
-                            {f.profileImageURL ? (
-                              // eslint-disable-next-line @next/next/no-img-element
-                              <img src={f.profileImageURL} alt="" className="h-6 w-6 rounded-full object-cover" />
-                            ) : (
-                              <div className="flex h-6 w-6 items-center justify-center rounded-full bg-twitch/20 text-[10px] font-bold text-twitch-bright">
-                                {f.displayName.charAt(0).toUpperCase()}
+                      <>
+                        <div className="grid grid-cols-2 gap-2">
+                          {profile.following.slice(0, 12).map((f) => (
+                            <a key={f.login} href={`https://twitch.tv/${f.login}`} target="_blank" rel="noreferrer"
+                              className="flex items-center gap-2 rounded-lg border border-white/5 bg-white/[0.02] p-2 transition hover:border-twitch/30">
+                              {f.profileImageURL ? (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img src={f.profileImageURL} alt="" className="h-6 w-6 rounded-full object-cover" loading="lazy" />
+                              ) : (
+                                <div className="flex h-6 w-6 items-center justify-center rounded-full bg-twitch/20 text-[10px] font-bold text-twitch-bright">
+                                  {f.displayName.charAt(0).toUpperCase()}
+                                </div>
+                              )}
+                              <div className="min-w-0">
+                                <div className="truncate text-xs text-zinc-300">{f.displayName}</div>
+                                {f.followedAt && (
+                                  <div className="text-[10px] text-zinc-600">{formatDate(f.followedAt)}</div>
+                                )}
                               </div>
-                            )}
-                            <span className="truncate text-xs text-zinc-300">{f.displayName}</span>
-                          </a>
-                        ))}
-                      </div>
+                            </a>
+                          ))}
+                        </div>
+                        {profile.followingCount > 12 && (
+                          <p className="mt-2 text-center text-[11px] text-zinc-600">
+                            + {formatNumber(profile.followingCount - 12)} outros canais
+                          </p>
+                        )}
+                      </>
                     ) : (
                       <p className="rounded-xl border border-white/5 bg-white/[0.02] p-3 text-xs leading-relaxed text-zinc-500">
-                        A Twitch tornou as listas de «a seguir» privadas em 2024 — não é possível
-                        ver quem esta conta segue.
+                        A Twitch tornou as listas de «a seguir» privadas em 2024 — a maioria das contas já
+                        não expõe quem segue. Quando a Twitch o permitir, os canais aparecem aqui.
                       </p>
                     )}
                   </div>
+
+                  {/* Footer */}
+                  <a
+                    href={`https://twitch.tv/${profile.login}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="mt-6 flex items-center justify-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] py-2.5 text-sm font-medium text-zinc-200 transition hover:border-twitch/40 hover:text-white"
+                  >
+                    <ExternalLink className="h-4 w-4" /> Ver perfil na Twitch
+                  </a>
                 </div>
               </div>
             )}
