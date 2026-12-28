@@ -15,7 +15,7 @@ import {
   YAxis,
 } from "recharts";
 import type { MonthBucket } from "@/lib/bot-detector";
-import { monthLabel } from "@/lib/format";
+import { formatNumber, monthLabel } from "@/lib/format";
 
 /* ─── Tooltip base ─── */
 function ChartTooltip({ active, payload, label }: any) {
@@ -129,7 +129,15 @@ export function YearChart({ data }: { data: { year: string; count: number }[] })
 }
 
 /* ─── Donut bots vs legítimos ─── */
-export function BotDonut({ botPct }: { botPct: number }) {
+export function BotDonut({
+  botPct,
+  bots,
+  total,
+}: {
+  botPct: number;
+  bots?: number;
+  total?: number;
+}) {
   const legit = Math.max(0, 100 - botPct);
   const data = [
     { name: "Legítimos", value: legit, fill: "#34d399" },

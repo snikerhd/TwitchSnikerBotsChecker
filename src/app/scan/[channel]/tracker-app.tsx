@@ -17,6 +17,7 @@ import {
   Eye,
   Gamepad2,
   History,
+  Info,
   LayoutDashboard,
   Loader2,
   Network,
@@ -952,8 +953,8 @@ export default function TrackerApp({ channel }: { channel: string }) {
                     { label: "Viewers na stream", value: formatCompact(streamViewers), icon: Eye, cls: "text-twitch-bright", sub: undefined as string | undefined },
                     { label: "No chat (Twitch)", value: formatCompact(twitchChatTotal), icon: Users, cls: "text-emerald-400", sub: "contagem oficial" },
                     { label: "Rastreados", value: formatCompact(counts.total), icon: Radio, cls: "text-sky-400", sub: coverage ? `${coverage}% do chat` : undefined },
-                    { label: "Bots suspeitos", value: formatCompact(counts.bots), icon: Bot, cls: "text-red-400", sub: counts.susp ? `+${counts.susp} suspeitos` : undefined },
-                    { label: "% de bots", value: `${analysis?.botPercentage ?? 0}%`, icon: ShieldAlert, cls: (analysis?.botPercentage ?? 0) > 20 ? "text-red-400" : (analysis?.botPercentage ?? 0) > 5 ? "text-amber-400" : "text-emerald-400", sub: undefined as string | undefined },
+                    { label: "Contas sinalizadas", value: formatCompact(counts.bots), icon: Bot, cls: "text-red-400", sub: counts.susp ? `+${counts.susp} suspeitas · sinais fortes` : "sinais individuais fortes" },
+                    { label: "% estimada de bots", value: `${analysis?.botPercentage ?? 0}%`, icon: ShieldAlert, cls: (analysis?.botPercentage ?? 0) > 20 ? "text-red-400" : (analysis?.botPercentage ?? 0) > 5 ? "text-amber-400" : "text-emerald-400", sub: analysis && analysis.totalAccounts > 0 ? `${formatNumber(analysis.suspectedBots)} de ${formatNumber(analysis.totalAccounts)} contas do chat` : undefined as string | undefined },
                     { label: "Meses de pico", value: String(analysis?.spikeMonths.length ?? 0), icon: CalendarClock, cls: "text-amber-400", sub: analysis?.baseline ? `baseline ${analysis.baseline}/mês` : undefined },
                   ].map((s, i) => (
                     <motion.div key={s.label} initial={{ opacity: 0, y: 14 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.04 }}
@@ -966,6 +967,39 @@ export default function TrackerApp({ channel }: { channel: string }) {
                   ));
                 })()}
               </div>
+
+              {/* Como ler os números */}
+              {analysis && analysis.totalAccounts > 0 && (() => {
+                const small = analysis.totalAccounts < 30;
+                return (
+                  <div className={`mt-3 flex items-start gap-2.5 rounded-xl border px-4 py-3 text-xs leading-relaxed ${
+                    small
+                      ? "border-amber-500/25 bg-amber-500/[0.07] text-amber-200"
+                      : "border-white/5 bg-white/[0.02] text-zinc-400"
+                  }`}>
+                    {small ? (
+                      <CircleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+                    ) : (
+                      <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                    )}
+                    <span>
+                      {small && (
+                        <strong className="text-amber-300">
+                          Amostra pequena ({formatNumber(analysis.totalAccounts)} contas) — a percentagem oscila
+                          muito. A Twitch só devolve ~100 chatters por pedido; deixa o tracking correr 1–2 minutos
+                          antes de tirar conclusões.{" "}
+                        </strong>
+                      )}
+                      Como ler: a % é calculada sobre as{" "}
+                      <strong className="text-white">{formatNumber(analysis.totalAccounts)} contas do chat</strong> já
+                      analisadas{twitchChatTotal > 0 ? ` (de ${formatCompact(twitchChatTotal)} chatters)` : ""}
+                      {streamViewers > 0 ? `, não sobre os ${formatCompact(streamViewers)} viewers da stream` : ""}.
+                      Vem dos picos de criação de contas; as «contas sinalizadas» são contas com sinais
+                      individuais fortes (username, idade, avatar, seguidores).
+                    </span>
+                  </div>
+                );
+              })()}
 
               {twitchChatTotal > 0 && counts.total > 0 && counts.total / twitchChatTotal < 0.6 && (
                 <div className="mt-3 flex items-center gap-2 rounded-xl border border-sky-500/20 bg-sky-500/[0.07] px-4 py-2.5 text-xs text-sky-300">
@@ -984,8 +1018,8 @@ export default function TrackerApp({ channel }: { channel: string }) {
                   <div className="h-56"><TimelineChart data={timeline} /></div>
                 </div>
                 <div className="glass rounded-3xl p-5">
-                  <h3 className="font-display mb-3 text-sm font-semibold text-white">Legítimos vs bots</h3>
-                  <div className="h-56"><BotDonut botPct={analysis?.botPercentage ?? 0} /></div>
+                  <h3 className="font-display mb-3 text-sm font-semibold text-white">Legítimos vs bots (estimativa)</h3>
+                  <div className="h-56"><BotDonut botPct={analysis?.botPercentage ?? 0} bots={analysis?.suspectedBots} total={analysis?.totalAccounts} /></div>
                 </div>
               </div>
 
@@ -1416,13 +1450,23 @@ export default function TrackerApp({ channel }: { channel: string }) {
                   {analysis && analysis.botPercentage > 0 ? (
                     <div className="space-y-3 text-sm leading-relaxed text-zinc-300">
                       <p>
-                        Estimamos <strong className="text-red-400">{formatNumber(analysis.suspectedBots)} bots</strong>{" "}
-                        ({analysis.botPercentage}%) entre as {formatNumber(analysis.totalAccounts)} contas analisadas.
+                        Estimativa: <strong className="text-red-400">{formatNumber(analysis.suspectedBots)} de {formatNumber(analysis.totalAccounts)} contas</strong>{" "}
+                        ({analysis.botPercentage}%) parecem vir de picos de criação em massa.
+                      </p>
+                      <p className="text-zinc-400">
+                        Sinalizadas individualmente: <strong className="text-white">{formatNumber(counts.bots)} bots prováveis</strong>{" "}
+                        + {formatNumber(counts.susp)} suspeitas — contas com sinais fortes no username, idade, avatar ou seguidores.
                       </p>
                       <p className="text-zinc-400">
                         Baseline: <strong className="text-white">{analysis.baseline}</strong> contas/mês é o ritmo
                         «normal» de aparecimento de viewers neste chat. Os meses muito acima disto são picos anómalos.
                       </p>
+                      {analysis.totalAccounts < 30 && (
+                        <p className="rounded-lg border border-amber-500/20 bg-amber-500/[0.07] p-2.5 text-xs text-amber-300">
+                          Amostra pequena ({formatNumber(analysis.totalAccounts)} contas) — {formatNumber(analysis.suspectedBots)} contas
+                          a mais ou a menos mudam a percentagem drasticamente. Deixa o tracking correr para confirmar.
+                        </p>
+                      )}
                     </div>
                   ) : (
                     <p className="text-sm leading-relaxed text-zinc-400">
