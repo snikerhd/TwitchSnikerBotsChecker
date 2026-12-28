@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import type { ScanStats } from "@/lib/scan-stats";
 import { formatCompact, formatNumber, timeAgo } from "@/lib/format";
+import KickIcon from "@/components/kick-icon";
 
 function TwitchIcon({ className }: { className?: string }) {
   return (
@@ -37,6 +38,7 @@ function extractChannel(input: string): string | null {
   if (!trimmed) return null;
   const patterns = [
     /twitch\.tv\/([a-zA-Z0-9_]+)/,
+    /kick\.com\/([a-zA-Z0-9_]+)/,
     /^@?([a-zA-Z0-9_]{1,25})$/,
   ];
   for (const p of patterns) {
@@ -79,6 +81,7 @@ const fadeUp = {
 
 export default function LandingHome({ stats }: { stats: ScanStats }) {
   const router = useRouter();
+  const [platform, setPlatform] = useState<"twitch" | "kick">("twitch");
   const [inputValue, setInputValue] = useState("");
   const [inputError, setInputError] = useState("");
 
@@ -87,9 +90,17 @@ export default function LandingHome({ stats }: { stats: ScanStats }) {
     const channel = extractChannel(inputValue);
     if (channel) {
       setInputError("");
-      router.push(`/scan/${encodeURIComponent(channel)}`);
+      router.push(
+        platform === "kick"
+          ? `/kick/${encodeURIComponent(channel)}`
+          : `/scan/${encodeURIComponent(channel)}`,
+      );
     } else {
-      setInputError("Introduz um nome ou URL de canal Twitch válido");
+      setInputError(
+        platform === "kick"
+          ? "Introduz um nome de canal do Kick válido"
+          : "Introduz um nome ou URL de canal Twitch válido",
+      );
     }
   };
 
@@ -123,6 +134,12 @@ export default function LandingHome({ stats }: { stats: ScanStats }) {
       title: "Overlap de chat (novo)",
       desc: "Cruza os viewers do teu canal com outro canal e vê a audiência partilhada em tempo real — quem está nos dois chats agora.",
       accent: "from-cyan-500 to-sky-500",
+    },
+    {
+      icon: () => <KickIcon className="h-5 w-5 text-white" />,
+      title: "Versão Kick (beta)",
+      desc: "Análise experimental de canais do Kick: ondas de spam, contas suspeitas e feed do chat ao vivo — escolhe a plataforma na pesquisa.",
+      accent: "from-lime-500 to-green-500",
     },
     {
       icon: BarChart3,
@@ -198,7 +215,7 @@ export default function LandingHome({ stats }: { stats: ScanStats }) {
           <motion.div variants={fadeUp} initial="hidden" animate="show" custom={0}
             className="mx-auto mb-7 inline-flex items-center gap-2 rounded-full border border-twitch/25 bg-twitch/10 px-4 py-1.5 text-sm text-violet-200">
             <span className="live-dot h-1.5 w-1.5 rounded-full bg-twitch-bright text-twitch-bright" />
-            Novo: overlap de chat, histórico por canal e perfis completos
+            Novo: versão para o Kick (beta) · overlap de chat · histórico por canal
           </motion.div>
 
           <motion.h1 variants={fadeUp} initial="hidden" animate="show" custom={1}
@@ -218,9 +235,51 @@ export default function LandingHome({ stats }: { stats: ScanStats }) {
           {/* Search */}
           <motion.form variants={fadeUp} initial="hidden" animate="show" custom={3}
             onSubmit={handleSubmit} className="mx-auto mt-10 max-w-xl">
+            {/* Seletor de plataforma */}
+            <div className="mb-3 flex items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setPlatform("twitch");
+                  setInputError("");
+                }}
+                className={`flex items-center gap-2 rounded-full border px-4 py-1.5 text-sm font-medium transition ${
+                  platform === "twitch"
+                    ? "border-twitch/50 bg-twitch/15 text-white"
+                    : "border-white/10 bg-white/[0.03] text-zinc-400 hover:text-white"
+                }`}
+              >
+                <TwitchIcon className="h-3.5 w-3.5" />
+                Twitch
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPlatform("kick");
+                  setInputError("");
+                }}
+                className={`flex items-center gap-2 rounded-full border px-4 py-1.5 text-sm font-medium transition ${
+                  platform === "kick"
+                    ? "border-[#53fc18]/50 bg-[#53fc18]/15 text-white"
+                    : "border-white/10 bg-white/[0.03] text-zinc-400 hover:text-white"
+                }`}
+              >
+                <KickIcon className="h-3.5 w-3.5 text-[#53fc18]" />
+                Kick
+                <span className={`rounded-full px-1.5 py-px text-[10px] font-bold uppercase ${
+                  platform === "kick" ? "bg-[#53fc18]/20 text-[#53fc18]" : "bg-white/10 text-zinc-500"
+                }`}>
+                  beta
+                </span>
+              </button>
+            </div>
             <div className="group relative flex items-center rounded-2xl border border-white/10 bg-white/[0.04] p-2 backdrop-blur-xl transition focus-within:border-twitch/50 focus-within:bg-white/[0.06]">
-              <div className="pl-3 text-twitch-bright">
-                <TwitchIcon className="h-5 w-5" />
+              <div className={`pl-3 ${platform === "kick" ? "text-[#53fc18]" : "text-twitch-bright"}`}>
+                {platform === "kick" ? (
+                  <KickIcon className="h-5 w-5" />
+                ) : (
+                  <TwitchIcon className="h-5 w-5" />
+                )}
               </div>
               <input
                 type="text"
@@ -229,13 +288,21 @@ export default function LandingHome({ stats }: { stats: ScanStats }) {
                   setInputValue(e.target.value);
                   if (inputError) setInputError("");
                 }}
-                placeholder="Nome do canal ou twitch.tv/username"
+                placeholder={
+                  platform === "kick"
+                    ? "Nome do canal no Kick (ex: xqc)"
+                    : "Nome do canal ou twitch.tv/username"
+                }
                 className="min-w-0 flex-1 bg-transparent px-3 py-3 text-[15px] text-white placeholder-zinc-500 outline-none"
                 autoFocus
               />
               <button
                 type="submit"
-                className="flex shrink-0 items-center gap-2 rounded-xl bg-gradient-to-r from-twitch to-indigo-500 px-5 py-3 text-sm font-semibold text-white transition hover:brightness-110 active:scale-[0.98]"
+                className={`flex shrink-0 items-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold transition hover:brightness-110 active:scale-[0.98] ${
+                  platform === "kick"
+                    ? "bg-gradient-to-r from-[#53fc18] to-emerald-500 text-black"
+                    : "bg-gradient-to-r from-twitch to-indigo-500 text-white"
+                }`}
               >
                 Analisar
                 <ArrowRight className="h-4 w-4" />
@@ -249,9 +316,11 @@ export default function LandingHome({ stats }: { stats: ScanStats }) {
             )}
             <div className="mt-4 flex flex-wrap items-center justify-center gap-2 text-xs text-zinc-500">
               <span>Experimenta:</span>
-              {["gaules", "ibai", "xqc"].map((c) => (
+              {(platform === "kick" ? ["xqc", "trainwreckstv"] : ["gaules", "ibai", "xqc"]).map((c) => (
                 <button key={c} type="button" onClick={() => setInputValue(c)}
-                  className="rounded-full border border-white/10 bg-white/[0.03] px-3 py-1 text-zinc-300 transition hover:border-twitch/40 hover:text-white">
+                  className={`rounded-full border border-white/10 bg-white/[0.03] px-3 py-1 text-zinc-300 transition hover:text-white ${
+                    platform === "kick" ? "hover:border-[#53fc18]/40" : "hover:border-twitch/40"
+                  }`}>
                   {c}
                 </button>
               ))}

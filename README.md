@@ -1,11 +1,12 @@
 # Sniker Bot Checker 🔍🤖
 
-Análise em tempo real da audiência de qualquer canal Twitch: deteção de bots,
-contas suspeitas, cruzamento de chats e estatísticas completas — **sem login,
-sem extensões, sem proxies CORS**.
+Análise em tempo real da audiência de canais **Twitch** e **Kick**: deteção de
+bots, contas suspeitas, cruzamento de chats e estatísticas completas — **sem
+login, sem extensões, sem proxies CORS**.
 
 ## Funcionalidades
 
+### Twitch (`/scan/canal`)
 - **Deteção de bots melhorada** — baseline estatística robusta (mediana sem
   top-5 meses), picos mensais, rajadas de contas criadas no mesmo dia e
   heurísticas por conta (username, avatar, idade, seguidores). Sem o ponto
@@ -21,6 +22,17 @@ sem extensões, sem proxies CORS**.
   mais bots.
 - **Partilha e exportação** — link de partilha num clique e CSV com todos os
   viewers.
+
+### Kick (`/kick/canal`) — beta
+- Análise experimental via endpoints públicos do Kick (não-oficiais).
+- Limitações da plataforma: o Kick **não expõe a lista de viewers** nem a
+  **data de criação das contas** — a análise cobre só quem **escreve no chat**.
+- Deteção por: padrão de username, perfil vazio (avatar/bio/seguidores),
+  **ondas de spam** (mesma mensagem por 3+ contas), hiperatividade e conta
+  verificada (limpa à partida).
+- Feed de mensagens ao vivo + exportação CSV.
+- Nota: os endpoints `/api/v2` do Kick estão por trás de Cloudflare; se
+  bloquearem o servidor, o site mostra o erro claramente.
 
 ## Stack
 
